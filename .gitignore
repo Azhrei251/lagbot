@@ -1,11 +1,7 @@
+.gradle/
+build/
+.idea/
 *.iml
-.gradle
-/local.properties
-.DS_Store
-.idea
-.idea/**
-/build
-/captures
-/out
-/.kotlin
-/music
+data/
+.env
+slskd/slskd.yml

@@ -1,0 +1,65 @@
+# Full stack: the bot + slskd (Soulseek). Copy .env.example to .env and slskd/slskd.yml.example to
+# slskd/slskd.yml, fill them in, then: docker compose up -d --build
+#
+# Volumes
+#   lagbot-data     /data              self-updating yt-dlp binary
+#   music             /data/music        local library (the bot imports tracks here; slskd shares it read-only)
+#   slskd-downloads   /downloads         where slskd saves finished downloads before the bot imports them
+#   slskd-app         /app               slskd's own state + config
+
+services:
+  # One-shot helper: makes the named volumes writable for UID 1000 and installs slskd's config.
+  init:
+    image: busybox:stable
+    user: root
+    command: >
+      sh -c "mkdir -p /data/music /downloads /app
+      && cp /seed/slskd.yml /app/slskd.yml
+      && chown -R 1000:1000 /data /downloads /app"
+    volumes:
+      - lagbot-data:/data
+      - music:/data/music
+      - slskd-downloads:/downloads
+      - slskd-app:/app
+      - ./slskd/slskd.yml:/seed/slskd.yml:ro
+    restart: "no"
+
+  lagbot:
+    build: .
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file: .env
+    environment:
+      SLSKD_URL: http://slskd:5030
+      SLSKD_DOWNLOADS_DIR: /downloads
+      # SLSKD_API_KEY comes from .env and must match the key in slskd/slskd.yml
+    volumes:
+      - lagbot-data:/data
+      - music:/data/music
+      - slskd-downloads:/downloads
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      slskd:
+        condition: service_started
+
+  slskd:
+    image: slskd/slskd:latest
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "5030:5030"     # slskd web UI / API (bind to 127.0.0.1:5030:5030 if the host is exposed)
+      - "50300:50300"   # Soulseek listen port - forward this on your router so peers can connect to you
+    volumes:
+      - slskd-app:/app
+      - slskd-downloads:/downloads
+      - music:/music:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  lagbot-data:
+  music:
+  slskd-downloads:
+  slskd-app:

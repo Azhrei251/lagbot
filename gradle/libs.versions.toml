@@ -1,0 +1,40 @@
+# NOTE: versions marked VERIFY were taken from project READMEs / my own knowledge and could not be
+# resolved from this sandbox. If a dependency fails to resolve, check Maven Central for the newest release.
+[versions]
+kotlin = "2.4.0"                 # jda-ktx's README lists Kotlin 2.4.0 as its baseline
+coroutines = "1.11.0"            # jda-ktx's README baseline
+serialization = "1.9.0"          # VERIFY
+jda = "6.5.0"                    # jda-ktx's README baseline (DAVE support landed in 6.3.0)
+jda-ktx = "0.13.0"               # VERIFY: check the newest club.minnced:jda-ktx that targets JDA 6
+jdave = "0.1.8"                  # VERIFY: version shown in the JDAVE README
+ktor = "3.3.1"                   # VERIFY
+logback = "1.5.18"
+kotlin-logging = "7.0.7"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+jda = { module = "net.dv8tion:JDA", version.ref = "jda" }
+jda-ktx = { module = "club.minnced:jda-ktx", version.ref = "jda-ktx" }
+
+# DAVE (Discord voice end-to-end encryption) - mandatory for voice since March 2026
+jdave-api = { module = "club.minnced:jdave-api", version.ref = "jdave" }
+jdave-native-linux-x86-64 = { module = "club.minnced:jdave-native-linux-x86-64", version.ref = "jdave" }
+jdave-native-linux-aarch64 = { module = "club.minnced:jdave-native-linux-aarch64", version.ref = "jdave" }
+jdave-native-win-x86-64 = { module = "club.minnced:jdave-native-win-x86-64", version.ref = "jdave" }
+jdave-native-darwin = { module = "club.minnced:jdave-native-darwin", version.ref = "jdave" }
+
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+
+kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+
+kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
