@@ -19,9 +19,9 @@ dependencies {
     implementation(libs.jda)
     implementation(libs.jda.ktx)
     implementation(libs.jdave.api)
-    runtimeOnly(libs.jdave.native.linux.x86.64)
-    runtimeOnly(libs.jdave.native.linux.aarch64)
-    runtimeOnly(libs.jdave.native.win.x86.64)
+    runtimeOnly(libs.jdave.native.linux.x64)
+    runtimeOnly(libs.jdave.native.linux.arm64)
+    runtimeOnly(libs.jdave.native.win.x64)
     runtimeOnly(libs.jdave.native.darwin)
 
     // HTTP (slskd client + yt-dlp downloader)

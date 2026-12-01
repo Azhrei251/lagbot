@@ -20,9 +20,9 @@ jda-ktx = { module = "club.minnced:jda-ktx", version.ref = "jda-ktx" }
 
 # DAVE (Discord voice end-to-end encryption) - mandatory for voice since March 2026
 jdave-api = { module = "club.minnced:jdave-api", version.ref = "jdave" }
-jdave-native-linux-x86-64 = { module = "club.minnced:jdave-native-linux-x86-64", version.ref = "jdave" }
-jdave-native-linux-aarch64 = { module = "club.minnced:jdave-native-linux-aarch64", version.ref = "jdave" }
-jdave-native-win-x86-64 = { module = "club.minnced:jdave-native-win-x86-64", version.ref = "jdave" }
+jdave-native-linux-x64 = { module = "club.minnced:jdave-native-linux-x86-64", version.ref = "jdave" }
+jdave-native-linux-arm64 = { module = "club.minnced:jdave-native-linux-aarch64", version.ref = "jdave" }
+jdave-native-win-x64 = { module = "club.minnced:jdave-native-win-x86-64", version.ref = "jdave" }
 jdave-native-darwin = { module = "club.minnced:jdave-native-darwin", version.ref = "jdave" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
