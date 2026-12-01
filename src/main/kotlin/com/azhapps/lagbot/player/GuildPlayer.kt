@@ -75,11 +75,21 @@ class GuildPlayer(
     var announceChannelId: Long? = null
 
     /** Adds a track. Returns how many tracks are ahead of it, or null if the queue is full. */
-    suspend fun enqueue(track: Track): Int? = mutex.withLock {
+    suspend fun enqueue(track: Track, playPosition: PlayPosition): Int? = mutex.withLock {
         if (queue.size >= config.maxQueueSize) return@withLock null
-        queue.addLast(track)
+        val numAhead = when (playPosition) {
+            PlayPosition.NEXT -> {
+                queue.addFirst(track)
+                if (current == null) 0 else 1
+            }
+
+            PlayPosition.LAST -> {
+                queue.addLast(track)
+                queue.size - 1 + (if (current != null) 1 else 0)
+            }
+        }
         if (queue.size <= config.prefetchDepth) resolver.prefetch(track)
-        queue.size - 1 + (if (current != null) 1 else 0)
+        numAhead
     }
 
     suspend fun start(voiceChannelId: Long): StartResult = mutex.withLock {
@@ -222,6 +232,7 @@ class GuildPlayer(
                         announce("⚠️ The local file for ${Format.track(track)} wouldn't play — using YouTube instead.")
                         continue
                     }
+
                     !updateTried && updater != null -> {
                         updateTried = true
                         announce("🔄 YouTube playback failed — checking for a yt-dlp update…")
@@ -232,6 +243,7 @@ class GuildPlayer(
                         announce("❌ Couldn't stream ${Format.track(track)} and yt-dlp is already current — skipping it.")
                         return
                     }
+
                     else -> {
                         announce("❌ Couldn't stream ${Format.track(track)} — skipping it.")
                         return
@@ -271,6 +283,7 @@ class GuildPlayer(
         val origin = when (resolved) {
             is ResolvedAudio.Local ->
                 if (resolved.fromLibrary) "📚 local library" else "📥 downloaded via Soulseek just now"
+
             is ResolvedAudio.Stream ->
                 "🌐 YouTube stream" + (resolved.note?.let { " (fallback: $it)" } ?: "")
         }
@@ -278,7 +291,13 @@ class GuildPlayer(
     }
 
     private suspend fun onQueueFinished() {
-        announce("⏹️ The queue is finished. I'll leave the voice channel in ${config.idleDisconnect.inWholeMinutes.coerceAtLeast(1)} min unless something new is queued.")
+        announce(
+            "⏹️ The queue is finished. I'll leave the voice channel in ${
+                config.idleDisconnect.inWholeMinutes.coerceAtLeast(
+                    1
+                )
+            } min unless something new is queued."
+        )
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(config.idleDisconnect)

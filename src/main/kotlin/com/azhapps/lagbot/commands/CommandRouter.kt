@@ -7,6 +7,7 @@ import com.azhapps.lagbot.discord.OptionKind
 import com.azhapps.lagbot.discord.OptionSpec
 import com.azhapps.lagbot.media.LookupException
 import com.azhapps.lagbot.media.YoutubeClient
+import com.azhapps.lagbot.player.PlayPosition
 import com.azhapps.lagbot.player.PlayerManager
 import com.azhapps.lagbot.player.StartResult
 import com.azhapps.lagbot.util.Format
@@ -22,7 +23,15 @@ class CommandRouter(
         val specs: List<CommandSpec> = listOf(
             CommandSpec(
                 "play", "Queue a YouTube link or search words (starts playing if idle)",
-                listOf(OptionSpec("query", "YouTube link, or words to search for", OptionKind.STRING, required = true)),
+                listOf(
+                    OptionSpec("query", "YouTube link, or words to search for", OptionKind.STRING, required = true),
+                    OptionSpec(
+                        "position",
+                        "When to play the song in the queue (Next or Last)",
+                        OptionKind.STRING,
+                        required = false
+                    )
+                ),
             ),
             CommandSpec("start", "Start or resume playing the queue in your voice channel"),
             CommandSpec("stop", "Stop playback and leave the voice channel (the queue is kept)"),
@@ -57,6 +66,14 @@ class CommandRouter(
             ?: return inv.reply("🔊 Join a voice channel first, then use `/play` again.")
         val query = inv.string("query")?.trim().orEmpty()
         if (query.isEmpty()) return inv.reply("Give me a link or some search words.")
+        val playPosition = inv.string("position")?.let {
+            try {
+                PlayPosition.parse(it)
+            } catch (_: Throwable) {
+                inv.reply("Invalid queue position - defaulting to last")
+                null
+            }
+        } ?: PlayPosition.LAST
 
         inv.defer()
         inv.reply("🔎 Looking up **${Format.safe(query.take(100))}**…")
@@ -69,15 +86,18 @@ class CommandRouter(
 
         val player = players.get(guildId)
         player.announceChannelId = inv.channelId
-        val ahead = player.enqueue(track) ?: return inv.reply("❌ The queue is full.")
+        val ahead = player.enqueue(track, playPosition) ?: return inv.reply("❌ The queue is full.")
 
         when (val result = player.start(voiceChannel)) {
             StartResult.Started ->
                 inv.reply("✅ Queued ${Format.track(track)} — joining your voice channel and starting playback.")
+
             StartResult.AlreadyPlaying ->
                 inv.reply("➕ Queued ${Format.track(track)} — ${positionText(ahead)}.")
+
             StartResult.QueueEmpty ->
                 inv.reply("✅ Queued ${Format.track(track)}.")
+
             is StartResult.BusyElsewhere ->
                 inv.reply("➕ Queued ${Format.track(track)}, but I'm already playing in another voice channel (<#${result.channelId}>). Join it to listen.")
         }
