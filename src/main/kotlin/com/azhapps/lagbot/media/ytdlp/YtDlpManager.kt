@@ -39,7 +39,8 @@ class YtDlpManager(
     /** Installs the binary if missing, logs its version and starts the periodic update loop. */
     suspend fun start(scope: CoroutineScope) {
         val freshlyInstalled = ensureInstalled()
-        log.info { "yt-dlp ${version() ?: "(version unknown)"} at ${config.path}" }
+        val version = version()
+        log.info { "yt-dlp ${version ?: "(version unknown)"} at ${config.path}" }
         if (!config.autoUpdate) {
             log.info { "yt-dlp auto-update is disabled" }
             return
