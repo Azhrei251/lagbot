@@ -46,7 +46,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
 
     override suspend fun search(
         query: String,
-        searchTimeout: Duration,
+        timeout: Duration,
         earlyExit: (List<SoulseekFile>) -> Boolean,
     ): List<SoulseekFile> = coroutineScope {
         val id = UUID.randomUUID().toString()
@@ -65,7 +65,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
             }
         }
 
-        val deadline = TimeSource.Monotonic.markNow() + searchTimeout
+        val deadline = TimeSource.Monotonic.markNow() + timeout
         var files = emptyList<SoulseekFile>()
         var lastState: SearchState? = null
         try {
