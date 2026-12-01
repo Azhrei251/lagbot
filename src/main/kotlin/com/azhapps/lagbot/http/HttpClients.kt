@@ -5,12 +5,12 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -47,20 +47,34 @@ interface FileDownloader {
 class KtorFileDownloader : FileDownloader {
     private val client = HttpClient(CIO) {
         install(HttpTimeout) {
-            requestTimeoutMillis = 300_000
+            requestTimeoutMillis = 1_800_000 // large downloads (ffmpeg) on slow links
+            socketTimeoutMillis = 60_000
             connectTimeoutMillis = 15_000
         }
     }
 
     override suspend fun download(url: String, target: Path) {
-        val response: HttpResponse = client.get(url)
-        if (!response.status.isSuccess()) error("Download of $url failed: HTTP ${response.status}")
-        val bytes = response.bodyAsBytes()
-        withContext(Dispatchers.IO) {
-            Files.createDirectories(target.toAbsolutePath().parent)
-            val tmp = Files.createTempFile(target.toAbsolutePath().parent, "download-", ".tmp")
-            Files.write(tmp, bytes)
+        val dir = target.toAbsolutePath().parent
+        Files.createDirectories(dir)
+        val tmp = Files.createTempFile(dir, "download-", ".tmp")
+        try {
+            client.prepareGet(url).execute { response ->
+                if (!response.status.isSuccess()) error("Download of $url failed: HTTP ${response.status}")
+                val channel = response.bodyAsChannel()
+                val buffer = ByteArray(64 * 1024)
+                withContext(Dispatchers.IO) {
+                    Files.newOutputStream(tmp).use { out ->
+                        while (true) {
+                            val read = channel.readAvailable(buffer, 0, buffer.size)
+                            if (read < 0) break
+                            if (read > 0) out.write(buffer, 0, read)
+                        }
+                    }
+                }
+            }
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
         }
     }
 }

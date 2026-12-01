@@ -61,8 +61,10 @@ YouTube fixes sooner. Disable with `YTDLP_AUTO_UPDATE=false`.
    *Send Messages*, *Connect*, *Speak*. No privileged intents are needed.
 
 ### Run locally
-Requirements: **JDK 25**, `ffmpeg` on the PATH, and [`deno`](https://deno.com) on the PATH (yt-dlp uses a JavaScript
-runtime for YouTube). Linux x64/arm64, Windows x64 and macOS native libraries for DAVE are bundled.
+Requirements: **JDK 25** and [`deno`](https://deno.com) on the PATH (yt-dlp uses a JavaScript runtime for YouTube).
+ffmpeg is found automatically: `FFMPEG_PATH` if set, else the PATH, else a static build is downloaded once into
+`DATA_DIR/bin` on first start (Windows and Linux; on macOS install it with `brew install ffmpeg`). If none of that
+works the bot exits at start-up with a message saying so, instead of failing on every track. Linux x64/arm64, Windows x64 and macOS native libraries for DAVE are bundled.
 
 ```bash
 cp .env.example .env        # set DISCORD_TOKEN (and DISCORD_GUILD_ID for instant command updates)

@@ -1,6 +1,5 @@
 package com.azhapps.lagbot.audio
 
-import com.azhapps.lagbot.config.FfmpegConfig
 import com.azhapps.lagbot.model.Track
 import java.nio.file.Path
 
@@ -16,7 +15,9 @@ interface AudioPipeline {
  * downloader command (yt-dlp) into ffmpeg: `yt-dlp ... -o - | ffmpeg -i pipe:0 ... -f ogg pipe:1`.
  */
 class FfmpegAudioPipeline(
-    private val config: FfmpegConfig,
+    private val bitrateKbps: Int,
+    /** The ffmpeg executable; a function so it can be resolved (or downloaded) after construction. */
+    private val ffmpegPath: () -> String,
     private val streamCommand: (Track) -> List<String>,
 ) : AudioPipeline {
 
@@ -39,12 +40,12 @@ class FfmpegAudioPipeline(
     }
 
     private fun ffmpegArgs(input: String): List<String> = listOf(
-        config.path,
+        ffmpegPath(),
         "-hide_banner", "-loglevel", "error", "-nostdin",
         "-i", input,
         "-vn", "-map", "0:a:0",
         "-c:a", "libopus",
-        "-b:a", "${config.bitrateKbps}k",
+        "-b:a", "${bitrateKbps}k",
         "-ar", "48000", "-ac", "2",
         "-frame_duration", "20",
         "-application", "audio",

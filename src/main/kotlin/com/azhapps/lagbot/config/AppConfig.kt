@@ -32,7 +32,10 @@ data class YtDlpConfig(
 )
 
 data class FfmpegConfig(
-    val path: String,
+    /** Explicit executable. When null, ffmpeg is taken from the PATH or downloaded into the data directory. */
+    val path: String?,
+    val autoDownload: Boolean,
+    val downloadUrl: String?,
     val bitrateKbps: Int,
 )
 
@@ -133,7 +136,9 @@ data class AppConfig(
                     extraArgs = env.string("YTDLP_EXTRA_ARGS")?.split(Regex("\\s+"))?.filter { it.isNotBlank() }.orEmpty(),
                 ),
                 ffmpeg = FfmpegConfig(
-                    path = env.string("FFMPEG_PATH", "ffmpeg"),
+                    path = env.string("FFMPEG_PATH"),
+                    autoDownload = env.bool("FFMPEG_AUTO_DOWNLOAD", true),
+                    downloadUrl = env.string("FFMPEG_DOWNLOAD_URL"),
                     bitrateKbps = env.int("OPUS_BITRATE_KBPS", 128),
                 ),
                 slskd = slskd,

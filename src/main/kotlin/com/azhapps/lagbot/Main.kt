@@ -7,6 +7,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import com.azhapps.lagbot.audio.FfmpegAudioPipeline
+import com.azhapps.lagbot.audio.FfmpegManager
+import com.azhapps.lagbot.audio.FfmpegUnavailableException
 import com.azhapps.lagbot.commands.CommandRouter
 import com.azhapps.lagbot.config.AppConfig
 import com.azhapps.lagbot.config.ConfigException
@@ -23,7 +25,6 @@ import com.azhapps.lagbot.media.ytdlp.YtDlpClient
 import com.azhapps.lagbot.media.ytdlp.YtDlpManager
 import com.azhapps.lagbot.player.GuildPlayer
 import com.azhapps.lagbot.player.PlayerManager
-import com.azhapps.lagbot.util.ProcessRunner
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 
@@ -44,11 +45,21 @@ private suspend fun runBot(config: AppConfig) {
     log.info { "lagbot ${BuildInfo.version} starting" }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    val downloader = KtorFileDownloader()
+
+    // ffmpeg: from FFMPEG_PATH, the PATH, or downloaded into the data directory on first run.
+    val ffmpeg = FfmpegManager(config.ffmpeg, config.paths.dataDir.resolve("bin"), downloader)
+    try {
+        ffmpeg.ensureAvailable()
+    } catch (e: FfmpegUnavailableException) {
+        log.error { e.message }
+        exitProcess(1)
+    }
+
     // yt-dlp: installed on first run and kept up to date in the background.
-    val ytdlp = YtDlpManager(config.ytdlp, KtorFileDownloader())
+    val ytdlp = YtDlpManager(config.ytdlp, downloader)
     ytdlp.start(scope)
     val youtube = YtDlpClient(ytdlp, config.ytdlp)
-    checkFfmpeg(config.ffmpeg.path)
 
     // Local library + optional Soulseek (slskd) fetching.
     val library = DirectoryLibrary(config.paths.musicDir, config.slskd?.importMode ?: ImportMode.MOVE)
@@ -68,7 +79,7 @@ private suspend fun runBot(config: AppConfig) {
         ),
     )
 
-    val audio = FfmpegAudioPipeline(config.ffmpeg, youtube::streamCommand)
+    val audio = FfmpegAudioPipeline(config.ffmpeg.bitrateKbps, ffmpeg::path, youtube::streamCommand)
 
     // Discord (JDA). Swap this line (and the gateway implementation) to change libraries.
     val discord = JdaDiscordGateway(config.discord.token, config.discord.devGuildId)
@@ -89,12 +100,3 @@ private suspend fun runBot(config: AppConfig) {
     awaitCancellation()
 }
 
-private suspend fun checkFfmpeg(path: String) {
-    try {
-        val result = ProcessRunner.run(listOf(path, "-version"), 15.seconds)
-        if (result.exitCode != 0) log.error { "ffmpeg at '$path' returned exit code ${result.exitCode}" }
-        else log.info { result.stdout.lineSequence().first() }
-    } catch (e: Exception) {
-        log.error { "ffmpeg not usable at '$path' (${e.message}); playback will fail until it is installed" }
-    }
-}
