@@ -18,7 +18,7 @@ played from a local library when possible, with YouTube as the fallback.
         └─ queued; the next few queued tracks are prefetched in the background
              └─ when a track is due:
                   1. local library has it?            → play the file
-                  2. slskd configured?                → search + download (time-boxed, default 20 s)
+                  2. slskd configured?                → search + download (time-boxed, default 30 s, extended while a transfer is in progress)
                        found in time?                 → import into the library, play the file
                        too slow / not found?          → fall back to YouTube; the download keeps going
                                                         in the background so next time it is local
@@ -92,6 +92,19 @@ docker run -d --name lagbot --env-file .env -v lagbot-data:/data lagbot
 Everything is an environment variable (a local `.env` file is also read; real environment variables win).
 `.env.example` lists every setting with its default and a short explanation.
 
+## Troubleshooting YouTube playback
+
+When a stream produces no audio the bot now says why in Discord (the last error line from yt-dlp/ffmpeg) and logs
+every stderr line as `[yt-dlp] …` / `[ffmpeg] …`. To reproduce outside the bot, run yt-dlp exactly as it does:
+
+```bash
+docker compose exec lagbot /data/bin/yt-dlp -v -f bestaudio -o /dev/null "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+Common causes: *"Sign in to confirm you're not a bot"* (the host's IP is flagged; use `YTDLP_COOKIES_FILE`, see
+`docker-compose.yml`), no JavaScript runtime (start-up logs a warning if `deno` is missing), or a stale yt-dlp
+(the bot updates it automatically, `YTDLP_UPDATE_CHANNEL=nightly` gets fixes sooner).
+
 ## Project layout
 
 ```
@@ -136,13 +149,16 @@ I could not resolve dependencies or compile, so expect to fix a few small things
 2. **jda-ktx / JDA 6 API usage**: `light(...)`, `listener<T>`, `await()` and the JDA calls in `JdaDiscordGateway` were
    written from memory of the 5.x/6.x API.
 3. **slskd API** (`SlskdClient`): the endpoints, request bodies and download/batch models were checked against
-   slskd's `swagger.json` (v0). That check fixed two real problems: `searchTimeout` is in *seconds*, and the per-user
-   `POST /transfers/downloads/{username}` is obsolete in favour of `POST /transfers/downloads/batches`. The swagger does
-   not describe the JSON of a search's state or responses, nor the `X-API-Key` header, so those follow slskd's docs and
-   still need a real run to confirm.
+   slskd's `swagger.json` (v0); the per-user `POST /transfers/downloads/{username}` is obsolete, so downloads use
+   `POST /transfers/downloads/batches`. Searches send only `id` + `searchText` (slskd's own defaults, like its web UI),
+   and the bot ends the search itself after `SLSKD_SEARCH_TIMEOUT_SECONDS`, so no timeout unit is involved (the swagger
+   says seconds, but an early version of this client that trusted that found nothing). The swagger does not describe
+   the JSON of a search's state or responses, nor the `X-API-Key` header, so those follow slskd's docs. Run with
+   `LOG_LEVEL=DEBUG` to see per-poll search progress; at INFO each search logs how many files/peers it found and why
+   candidates were rejected.
 4. **Docker**: the `gradle:jdk25`, `eclipse-temurin:25-jre` and `denoland/deno:bin` tags, the compose volume ownership
    (`init` service, UID 1000), and the slskd config keys are untested.
-5. **Behaviour**: the Soulseek ranking thresholds, the 20 s fallback window and the "no audio → update yt-dlp"
+5. **Behaviour**: the Soulseek ranking thresholds, the 30 s fallback window and the "no audio → update yt-dlp"
    heuristic are reasonable first guesses and will need tuning against real results.
 
 Tests (`./gradlew test`) cover the Ogg demuxer, title cleaning, candidate ranking and config parsing; the

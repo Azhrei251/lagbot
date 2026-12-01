@@ -15,6 +15,8 @@ private val log = KotlinLogging.logger {}
 class ProcessOpusSource(
     private val processes: List<Process>,
     label: String,
+    /** Stderr collectors, most important first (the downloader before ffmpeg). */
+    private val errors: List<StderrTail> = emptyList(),
 ) : OpusFrameSource {
 
     private val queue = ArrayBlockingQueue<ByteArray>(CAPACITY)
@@ -51,6 +53,8 @@ class ProcessOpusSource(
     override val producerEnded: Boolean get() = ended
 
     override val framesDelivered: Long get() = delivered.get()
+
+    override val lastError: String? get() = errors.firstNotNullOfOrNull { it.lastMeaningful() }
 
     override fun close() {
         reader.interrupt()

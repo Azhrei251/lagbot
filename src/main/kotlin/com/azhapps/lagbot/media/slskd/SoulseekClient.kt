@@ -49,5 +49,11 @@ interface SoulseekClient {
     /** Queues a download. Throws if the client refuses it. */
     suspend fun enqueue(file: SoulseekFile): DownloadHandle
 
-    suspend fun awaitDownload(handle: DownloadHandle, file: SoulseekFile, timeout: Duration): DownloadOutcome
+    /** Waits for the download to finish. [onState] receives slskd's transfer state on every poll. */
+    suspend fun awaitDownload(
+        handle: DownloadHandle,
+        file: SoulseekFile,
+        timeout: Duration,
+        onState: (String) -> Unit = {},
+    ): DownloadOutcome
 }

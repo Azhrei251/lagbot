@@ -23,7 +23,6 @@ import kotlinx.serialization.Serializable
 import java.net.URLEncoder
 import java.util.UUID
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 private val log = KotlinLogging.logger {}
@@ -32,7 +31,7 @@ private val log = KotlinLogging.logger {}
  * [SoulseekClient] backed by slskd's REST API (v0).
  *
  * Used endpoints (checked against slskd's swagger.json):
- *  - POST   /searches                              start a search (searchTimeout is in SECONDS)
+ *  - POST   /searches                              start a search (only id + text are sent; slskd's defaults apply)
  *  - GET    /searches/{id}, /searches/{id}/responses
  *  - PUT    /searches/{id}                         stop a search
  *  - DELETE /searches/{id}
@@ -43,45 +42,41 @@ private val log = KotlinLogging.logger {}
  * The swagger does not document the JSON of the search state/response objects or the API-key header
  * (`X-API-Key`); those follow slskd's documentation.
  */
-class SlskdClient(
-    private val http: HttpClient,
-    private val maxPeerQueueLength: Int,
-) : SoulseekClient {
+class SlskdClient(private val http: HttpClient) : SoulseekClient {
 
     override suspend fun search(
         query: String,
-        searchTimeout: Duration, // named differently from the interface so it cannot shadow Ktor's timeout { } below
+        searchTimeout: Duration,
         earlyExit: (List<SoulseekFile>) -> Boolean,
     ): List<SoulseekFile> = coroutineScope {
         val id = UUID.randomUUID().toString()
+        val startedAt = TimeSource.Monotonic.markNow()
 
         // slskd may hold the POST open until the search has finished, so it runs alongside the polling loop.
         val starter = async {
             runCatching {
                 http.post("api/v0/searches") {
                     contentType(ContentType.Application.Json)
-                    timeout { requestTimeoutMillis = searchTimeout.inWholeMilliseconds + 30_000 }
-                    setBody(
-                        SearchRequest(
-                            id = id,
-                            searchText = query,
-                            searchTimeout = searchTimeout.inWholeSeconds.toInt().coerceAtLeast(1),
-                            maximumPeerQueueLength = maxPeerQueueLength,
-                        ),
-                    )
+                    timeout { requestTimeoutMillis = 120_000 }
+                    // Deliberately only id + text: slskd's own defaults (the same ones its web UI uses) apply.
+                    // We end the search ourselves via PUT once our timeout passes, so no timeout unit is involved.
+                    setBody(SearchRequest(id = id, searchText = query))
                 }
             }
         }
 
-        val deadline = TimeSource.Monotonic.markNow() + searchTimeout + 5.seconds
+        val deadline = TimeSource.Monotonic.markNow() + searchTimeout
         var files = emptyList<SoulseekFile>()
+        var lastState: SearchState? = null
         try {
             while (true) {
                 delay(1_500)
                 if (starter.isCompleted) starter.await().exceptionOrNull()?.let { throw it }
                 val state = fetchState(id) // null until slskd has registered the search
                 if (state != null) {
+                    lastState = state
                     files = fetchFiles(id)
+                    log.debug { "slskd search '$query': state='${state.state}' complete=${state.isComplete} files=${files.size}" }
                     if (state.isComplete || earlyExit(files)) break
                 }
                 if (deadline.hasPassedNow()) break
@@ -92,6 +87,11 @@ class SlskdClient(
                 runCatching { http.delete("api/v0/searches/$id") }
                 starter.cancel()
             }
+        }
+        val elapsed = startedAt.elapsedNow()
+        log.info {
+            "slskd search '$query': ${files.size} files from ${files.map { it.username }.distinct().size} peers " +
+                "in ${elapsed.inWholeSeconds}s (state='${lastState?.state ?: "never registered"}')"
         }
         files
     }
@@ -146,7 +146,12 @@ class SlskdClient(
         return DownloadHandle(batchId = batch.id, username = file.username, destination = destination)
     }
 
-    override suspend fun awaitDownload(handle: DownloadHandle, file: SoulseekFile, timeout: Duration): DownloadOutcome {
+    override suspend fun awaitDownload(
+        handle: DownloadHandle,
+        file: SoulseekFile,
+        timeout: Duration,
+        onState: (String) -> Unit,
+    ): DownloadOutcome {
         val deadline = TimeSource.Monotonic.markNow() + timeout
         var lastState: String? = null
         var transferId: String? = null
@@ -157,6 +162,7 @@ class SlskdClient(
             if (transfer != null) {
                 transferId = transfer.id
                 lastState = transfer.state
+                onState(transfer.state)
                 when {
                     transfer.state.contains("Succeeded", ignoreCase = true) -> return DownloadOutcome.Succeeded
                     transfer.state.startsWith("Completed", ignoreCase = true) ->
@@ -191,13 +197,6 @@ class SlskdClient(
 private data class SearchRequest(
     val id: String,
     val searchText: String,
-    /** Seconds (slskd's API), not milliseconds. */
-    val searchTimeout: Int,
-    val responseLimit: Int = 100,
-    val fileLimit: Int = 10_000,
-    val filterResponses: Boolean = true,
-    val minimumResponseFileCount: Int = 1,
-    val maximumPeerQueueLength: Int? = null,
 )
 
 @Serializable

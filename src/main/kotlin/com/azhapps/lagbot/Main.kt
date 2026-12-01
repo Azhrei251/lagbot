@@ -59,12 +59,13 @@ private suspend fun runBot(config: AppConfig) {
     // yt-dlp: installed on first run and kept up to date in the background.
     val ytdlp = YtDlpManager(config.ytdlp, downloader)
     ytdlp.start(scope)
+    ytdlp.checkJavaScriptRuntime()
     val youtube = YtDlpClient(ytdlp, config.ytdlp)
 
     // Local library + optional Soulseek (slskd) fetching.
     val library = DirectoryLibrary(config.paths.musicDir, config.slskd?.importMode ?: ImportMode.MOVE)
     val fetcher = config.slskd?.let { slskd ->
-        SoulseekTrackFetcher(SlskdClient(createJsonClient(slskd.url, slskd.apiKey), slskd.maxPeerQueue), library, slskd)
+        SoulseekTrackFetcher(SlskdClient(createJsonClient(slskd.url, slskd.apiKey)), library, slskd)
     }
     if (fetcher == null) log.info { "slskd is not configured; all tracks will stream from YouTube" }
     val resolver = TrackResolver(
@@ -73,6 +74,7 @@ private suspend fun runBot(config: AppConfig) {
         scope = scope,
         settings = ResolverSettings(
             playWait = config.slskd?.playWait ?: 0.seconds,
+            transferGrace = config.slskd?.attemptTimeout ?: 0.seconds,
             backgroundTimeout = config.slskd?.backgroundTimeout ?: 0.seconds,
             failureCooldown = config.slskd?.failureCooldown ?: 0.seconds,
             maxConcurrentFetches = config.slskd?.maxConcurrentFetches ?: 1,

@@ -22,21 +22,21 @@ class FfmpegAudioPipeline(
 ) : AudioPipeline {
 
     override fun openFile(path: Path): OpusFrameSource {
-        val process = ProcessBuilder(ffmpegArgs(path.toAbsolutePath().toString()))
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        val process = ProcessBuilder(ffmpegArgs(path.toAbsolutePath().toString())).start()
         process.outputStream.close()
-        return ProcessOpusSource(listOf(process), path.fileName.toString().take(24))
+        return ProcessOpusSource(listOf(process), path.fileName.toString().take(24), listOf(StderrTail(process, "ffmpeg")))
     }
 
     override fun openStream(track: Track): OpusFrameSource {
         val download = ProcessBuilder(streamCommand(track))
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
         val ffmpeg = ProcessBuilder(ffmpegArgs("pipe:0"))
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
         val processes = ProcessBuilder.startPipeline(listOf(download, ffmpeg))
         processes.first().outputStream.close()
-        return ProcessOpusSource(processes, track.id)
+        return ProcessOpusSource(
+            processes,
+            track.id,
+            listOf(StderrTail(processes[0], "yt-dlp"), StderrTail(processes[1], "ffmpeg")),
+        )
     }
 
     private fun ffmpegArgs(input: String): List<String> = listOf(

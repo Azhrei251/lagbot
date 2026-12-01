@@ -21,6 +21,9 @@ interface OpusFrameSource : AutoCloseable {
 
     /** True when the producer has ended and every frame has been consumed. */
     val isFinished: Boolean get() = producerEnded && buffered == 0
+
+    /** The most recent error output from whatever produces the audio (yt-dlp, ffmpeg), if any. */
+    val lastError: String? get() = null
 }
 
 /**

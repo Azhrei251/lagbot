@@ -54,6 +54,23 @@ class YtDlpManager(
         }
     }
 
+    /**
+     * Recent yt-dlp releases need a JavaScript runtime (deno by default) to solve YouTube's challenges.
+     * Without one, many videos fail or only expose unusable formats, so say so loudly at start-up.
+     */
+    suspend fun checkJavaScriptRuntime() {
+        val deno = runCatching { ProcessRunner.run(listOf("deno", "--version"), 15.seconds) }.getOrNull()
+        if (deno != null && deno.exitCode == 0) {
+            log.info { "JavaScript runtime for yt-dlp: ${deno.stdout.lineSequence().firstOrNull()}" }
+        } else {
+            log.warn {
+                "deno was not found on the PATH. yt-dlp needs a JavaScript runtime to solve YouTube's challenges; without " +
+                    "one many videos fail. Install deno (https://deno.com), or enable another runtime with " +
+                    "YTDLP_EXTRA_ARGS (for example '--js-runtimes node')."
+            }
+        }
+    }
+
     /** Returns true if the binary had to be downloaded. */
     private suspend fun ensureInstalled(): Boolean {
         if (Files.isRegularFile(config.path)) return false

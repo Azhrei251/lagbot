@@ -17,10 +17,10 @@ services:
       && cp /seed/slskd.yml /app/slskd.yml
       && chown -R 1000:1000 /data /downloads /app"
     volumes:
-      - lagbot-data:/data
-      - music:/data/music
-      - slskd-downloads:/downloads
-      - slskd-app:/app
+      - ./data:/data
+      - ./data/music:/data/music
+      - ./data/slskd/downloads:/downloads
+      - ./data/slskd/app:/app
       - ./slskd/slskd.yml:/seed/slskd.yml:ro
     restart: "no"
 
@@ -33,10 +33,14 @@ services:
       SLSKD_URL: http://slskd:5030
       SLSKD_DOWNLOADS_DIR: /downloads
       # SLSKD_API_KEY comes from .env and must match the key in slskd/slskd.yml
+      # If YouTube answers "Sign in to confirm you're not a bot" from this host, export your browser cookies
+      # (Netscape format), mount the file below and uncomment this. The mount must be writable: yt-dlp refreshes it.
+      # YTDLP_COOKIES_FILE: /data/cookies.txt
     volumes:
-      - lagbot-data:/data
-      - music:/data/music
-      - slskd-downloads:/downloads
+      - ./data:/data
+      - ./data/music:/data/music
+      - ./data/slskd/downloads:/downloads
+      # - ./cookies.txt:/data/cookies.txt
     depends_on:
       init:
         condition: service_completed_successfully
@@ -51,15 +55,9 @@ services:
       - "5030:5030"     # slskd web UI / API (bind to 127.0.0.1:5030:5030 if the host is exposed)
       - "50300:50300"   # Soulseek listen port - forward this on your router so peers can connect to you
     volumes:
-      - slskd-app:/app
-      - slskd-downloads:/downloads
-      - music:/music:ro
+      - ./data/slskd/app:/app
+      - ./data/slskd/downloads:/downloads
+      - ./data/music:/music:ro
     depends_on:
       init:
         condition: service_completed_successfully
-
-volumes:
-  lagbot-data:
-  music:
-  slskd-downloads:
-  slskd-app:

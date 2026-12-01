@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.azhapps.lagbot.config.ImportMode
 import com.azhapps.lagbot.config.SlskdConfig
+import com.azhapps.lagbot.media.FetchProgress
 import com.azhapps.lagbot.media.LocalLibrary
 import com.azhapps.lagbot.media.TrackFetcher
 import com.azhapps.lagbot.model.Track
@@ -26,7 +27,7 @@ class SoulseekTrackFetcher(
 
     private val ranker = CandidateRanker(config.matchRules())
 
-    override suspend fun fetch(track: Track): Path? {
+    override suspend fun fetch(track: Track, progress: FetchProgress): Path? {
         val terms = TitleParser.parse(track)
         val queries = listOf(terms.query, terms.titleQuery).filter { it.isNotBlank() }.distinct()
 
@@ -36,17 +37,25 @@ class SoulseekTrackFetcher(
                 ranker.rank(partial, terms, track.durationSeconds)
                     .any { it.score >= GOOD_ENOUGH && it.file.hasFreeUploadSlot }
             }
-            val ranked = ranker.rank(found, terms, track.durationSeconds)
-            log.info { "Soulseek: ${found.size} files found, ${ranked.size} acceptable" }
+            val stats = RankStats()
+            val ranked = ranker.rank(found, terms, track.durationSeconds, stats)
+            log.info { "Soulseek: ${found.size} files found, ${ranked.size} acceptable (rejected: $stats)" }
+            if (ranked.isEmpty() && found.isNotEmpty()) {
+                log.info {
+                    "Soulseek: e.g. " + found.take(3).joinToString("; ") {
+                        "'${it.baseName}' [${it.extension}, ${it.bitRate ?: "?"} kbps, ${it.lengthSeconds ?: "?"}s]"
+                    } + " — wanted '${terms.title}' by '${terms.artist ?: "?"}' (${track.durationSeconds ?: "?"}s)"
+                }
+            }
 
             for (candidate in ranked.take(config.maxAttempts)) {
-                download(track, candidate.file)?.let { return it }
+                download(track, candidate.file, progress)?.let { return it }
             }
         }
         return null
     }
 
-    private suspend fun download(track: Track, file: SoulseekFile): Path? {
+    private suspend fun download(track: Track, file: SoulseekFile, progress: FetchProgress): Path? {
         log.info { "Soulseek: requesting '${file.baseName}' from ${file.username}" }
         val handle = try {
             client.enqueue(file)
@@ -57,7 +66,16 @@ class SoulseekTrackFetcher(
             return null
         }
 
-        when (val outcome = client.awaitDownload(handle, file, config.attemptTimeout)) {
+        val outcome = try {
+            client.awaitDownload(handle, file, config.attemptTimeout) { state ->
+                progress.transferring = state.contains("InProgress", ignoreCase = true) ||
+                    state.contains("Initializing", ignoreCase = true)
+            }
+        } finally {
+            progress.transferring = false
+        }
+
+        when (outcome) {
             DownloadOutcome.Succeeded -> Unit
             is DownloadOutcome.Failed -> {
                 log.info { "Soulseek: download from ${file.username} failed (${outcome.reason})" }

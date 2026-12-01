@@ -46,7 +46,10 @@ data class SlskdConfig(
     val downloadsDir: Path,
     val importMode: ImportMode,
     val searchTimeout: Duration,
-    /** How long playback waits for Soulseek before falling back to YouTube. */
+    /**
+     * How long playback waits for Soulseek before falling back to YouTube. A download that is already
+     * transferring is waited for beyond this, up to [attemptTimeout].
+     */
     val playWait: Duration,
     /** How long a background fetch may keep running in total. */
     val backgroundTimeout: Duration,
@@ -103,7 +106,7 @@ data class AppConfig(
                         else -> throw ConfigException("SLSKD_IMPORT_MODE must be 'move' or 'copy'")
                     },
                     searchTimeout = env.seconds("SLSKD_SEARCH_TIMEOUT_SECONDS", 12),
-                    playWait = env.seconds("SLSKD_PLAY_WAIT_SECONDS", 20),
+                    playWait = env.seconds("SLSKD_PLAY_WAIT_SECONDS", 30),
                     backgroundTimeout = env.seconds("SLSKD_BACKGROUND_TIMEOUT_SECONDS", 300),
                     attemptTimeout = env.seconds("SLSKD_ATTEMPT_TIMEOUT_SECONDS", 90),
                     maxAttempts = env.int("SLSKD_MAX_ATTEMPTS", 3),

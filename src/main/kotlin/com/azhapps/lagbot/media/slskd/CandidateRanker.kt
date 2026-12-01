@@ -21,12 +21,29 @@ fun SlskdConfig.matchRules() = MatchRules(
 
 data class ScoredFile(val file: SoulseekFile, val score: Double, val rank: Double)
 
+/** Counts why candidate files were rejected, so "found files but none acceptable" can be explained in the logs. */
+class RankStats {
+    private val counts = linkedMapOf<String, Int>()
+
+    fun reject(reason: String) {
+        counts.merge(reason, 1, Int::plus)
+    }
+
+    override fun toString(): String =
+        if (counts.isEmpty()) "none" else counts.entries.joinToString(", ") { "${it.key}=${it.value}" }
+}
+
 /**
  * Filters Soulseek results down to files that are plausibly the requested track, then orders them by
  * how likely the download is to be fast and good. A wrong file is worse than a slow one, so the match
  * score is strict and the peer/quality bonuses only break ties between acceptable matches.
  */
 class CandidateRanker(private val rules: MatchRules) {
+
+    private fun reject(stats: RankStats?, reason: String): ScoredFile? {
+        stats?.reject(reason)
+        return null
+    }
 
     private val lossless = setOf("flac", "wav", "ape", "alac", "wv")
 
@@ -36,15 +53,24 @@ class CandidateRanker(private val rules: MatchRules) {
         "slowed", "sped", "nightcore", "reverb", "bootleg", "mashup",
     )
 
-    fun rank(files: List<SoulseekFile>, terms: SearchTerms, durationSeconds: Long?): List<ScoredFile> {
+    fun rank(
+        files: List<SoulseekFile>,
+        terms: SearchTerms,
+        durationSeconds: Long?,
+        stats: RankStats? = null,
+    ): List<ScoredFile> {
         val titleTokens = TitleParser.tokens(terms.title)
         if (titleTokens.isEmpty()) return emptyList()
         val artistTokens = terms.artist?.let(TitleParser::tokens).orEmpty()
         val wanted = (TitleParser.tokens(terms.original) + titleTokens + artistTokens).toSet()
 
         return files.asSequence()
-            .mapNotNull { score(it, titleTokens, artistTokens, wanted, durationSeconds) }
-            .filter { it.score >= rules.minScore }
+            .mapNotNull { score(it, titleTokens, artistTokens, wanted, durationSeconds, stats) }
+            .filter {
+                val ok = it.score >= rules.minScore
+                if (!ok) stats?.reject("name mismatch")
+                ok
+            }
             .sortedByDescending { it.rank }
             .toList()
     }
@@ -55,20 +81,21 @@ class CandidateRanker(private val rules: MatchRules) {
         artistTokens: List<String>,
         wanted: Set<String>,
         durationSeconds: Long?,
+        stats: RankStats?,
     ): ScoredFile? {
-        if (file.isLocked) return null
-        if (file.extension !in rules.allowedExtensions) return null
-        if (file.queueLength > rules.maxPeerQueue) return null
+        if (file.isLocked) return reject(stats, "locked")
+        if (file.extension !in rules.allowedExtensions) return reject(stats, "extension")
+        if (file.queueLength > rules.maxPeerQueue) return reject(stats, "peer queue too long")
 
         val isLossless = file.extension in lossless
         if (!isLossless) {
             val bitrate = file.bitRate
-            if (bitrate != null && bitrate > 0 && bitrate < rules.minBitrate) return null
+            if (bitrate != null && bitrate > 0 && bitrate < rules.minBitrate) return reject(stats, "bitrate")
         }
 
         val length = file.lengthSeconds?.takeIf { it > 0 }
         if (length != null && durationSeconds != null && abs(length - durationSeconds) > rules.durationToleranceSeconds) {
-            return null
+            return reject(stats, "duration")
         }
 
         val baseTokens = TitleParser.tokens(file.baseName.substringBeforeLast('.')).toSet()

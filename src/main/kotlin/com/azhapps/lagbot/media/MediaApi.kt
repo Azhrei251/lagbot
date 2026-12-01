@@ -22,10 +22,17 @@ interface LocalLibrary {
     fun import(track: Track, file: Path): Path
 }
 
+/** Live status of an in-flight fetch, readable by whoever is waiting on it. */
+class FetchProgress {
+    /** True while a peer is actively sending the file (as opposed to searching or sitting in a remote queue). */
+    @Volatile
+    var transferring: Boolean = false
+}
+
 /** Gets a track onto local disk from somewhere other than YouTube (currently: Soulseek via slskd). */
 interface TrackFetcher {
     /** Returns the path of the imported file, or null if the track could not be obtained. */
-    suspend fun fetch(track: Track): Path?
+    suspend fun fetch(track: Track, progress: FetchProgress): Path?
 }
 
 /** Something that can refresh an external tool (yt-dlp) while the bot is running. */
