@@ -1,0 +1,26 @@
+# slskd configuration used by docker-compose.yml. Copy to slskd/slskd.yml and edit.
+# Reference: https://github.com/slskd/slskd (config docs)
+
+soulseek:
+  username: CHANGE_ME           # your Soulseek account (created automatically on first login)
+  password: CHANGE_ME
+  listen_port: 50300
+
+web:
+  authentication:
+    username: admin             # web UI login - change these
+    password: CHANGE_ME_TOO
+    api_keys:
+      lagbot:
+        # Must equal SLSKD_API_KEY in .env (16-255 characters)
+        key: CHANGE_ME_TO_A_LONG_RANDOM_STRING
+        role: readwrite
+        cidr: 0.0.0.0/0,::/0
+
+directories:
+  downloads: /downloads
+  incomplete: /app/incomplete
+
+shares:
+  directories:
+    - /music                    # the bot's library, shared back to the network
