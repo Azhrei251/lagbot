@@ -6,16 +6,20 @@ import com.azhapps.lagbot.discord.CommandSpec
 import com.azhapps.lagbot.discord.OptionKind
 import com.azhapps.lagbot.discord.OptionSpec
 import com.azhapps.lagbot.media.LookupException
+import com.azhapps.lagbot.media.SpotifyClient
 import com.azhapps.lagbot.media.YoutubeClient
 import com.azhapps.lagbot.player.PlayPosition
 import com.azhapps.lagbot.player.PlayerManager
 import com.azhapps.lagbot.player.StartResult
 import com.azhapps.lagbot.util.Format
+import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel
+import kotlin.math.min
 
 /** Maps slash commands onto the player. Contains no Discord-library types. */
 class CommandRouter(
     private val players: PlayerManager,
     private val youtube: YoutubeClient,
+    private val spotify: SpotifyClient?,
     private val soulseekEnabled: Boolean,
 ) : CommandHandler {
 
@@ -78,6 +82,25 @@ class CommandRouter(
         inv.defer()
         inv.reply("🔎 Looking up **${Format.safe(query.take(100))}**…")
 
+
+        if (spotify != null && query.contains("open.spotify.com")) {
+            spotify.parseSpotifyLink(query).run {
+                subList(0, min(lastIndex, 20)).forEach {
+                    playTrack(inv, it, playPosition, guildId, voiceChannel)
+                }
+            }
+        } else {
+            playTrack(inv, query, playPosition, guildId, voiceChannel)
+        }
+    }
+
+    private suspend fun playTrack(
+        inv: CommandInvocation,
+        query: String,
+        playPosition: PlayPosition,
+        guildId: Long,
+        voiceChannel: Long
+    ) {
         val track = try {
             youtube.lookup(query, inv.userDisplayName)
         } catch (e: LookupException) {

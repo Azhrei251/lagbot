@@ -21,6 +21,9 @@ import com.azhapps.lagbot.media.ResolverSettings
 import com.azhapps.lagbot.media.TrackResolver
 import com.azhapps.lagbot.media.slskd.SlskdClient
 import com.azhapps.lagbot.media.slskd.SoulseekTrackFetcher
+import com.azhapps.lagbot.media.spotify.SPOTIFY_API_BASE_URL
+import com.azhapps.lagbot.media.spotify.SPOTIFY_AUTH_BASE_URL
+import com.azhapps.lagbot.media.spotify.SpotifyApiClient
 import com.azhapps.lagbot.media.ytdlp.YtDlpClient
 import com.azhapps.lagbot.media.ytdlp.YtDlpManager
 import com.azhapps.lagbot.player.GuildPlayer
@@ -97,7 +100,18 @@ private suspend fun runBot(config: AppConfig) {
         },
     )
 
-    discord.start(CommandRouter.specs, CommandRouter(players, youtube, soulseekEnabled = fetcher != null))
+    val spotify = if (config.spotify.isValid) {
+        SpotifyApiClient(
+            http = createJsonClient(SPOTIFY_API_BASE_URL),
+            authHttp = createJsonClient(SPOTIFY_AUTH_BASE_URL),
+            spotifyConfig = config.spotify,
+        )
+    } else {
+        log.info { "spotify is not configured, spotify lookup will not work" }
+        null
+    }
+
+    discord.start(CommandRouter.specs, CommandRouter(players, youtube, spotify, soulseekEnabled = fetcher != null))
     log.info { "Ready." }
     awaitCancellation()
 }

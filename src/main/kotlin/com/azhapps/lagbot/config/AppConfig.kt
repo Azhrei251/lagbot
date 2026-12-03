@@ -1,5 +1,6 @@
 package com.azhapps.lagbot.config
 
+import com.azhapps.lagbot.media.SpotifyClient
 import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -71,6 +72,13 @@ data class PlayerConfig(
     val prebufferTimeout: Duration,
 )
 
+data class SpotifyConfig(
+    val clientId: String?,
+    val clientSecret: String?,
+) {
+    val isValid = clientId != null || clientSecret != null
+}
+
 data class AppConfig(
     val discord: DiscordConfig,
     val paths: PathsConfig,
@@ -79,6 +87,7 @@ data class AppConfig(
     /** Null when slskd is not configured; the bot then plays everything from YouTube. */
     val slskd: SlskdConfig?,
     val player: PlayerConfig,
+    val spotify: SpotifyConfig,
 ) {
     companion object {
         /** Environment variables win over values from a local `.env` file. */
@@ -151,6 +160,10 @@ data class AppConfig(
                     prefetchDepth = env.int("PREFETCH_DEPTH", 3),
                     prebufferTimeout = env.seconds("PREBUFFER_TIMEOUT_SECONDS", 30),
                 ),
+                spotify = SpotifyConfig(
+                    clientId = env.string("SPOTIFY_CLIENT_ID"),
+                    clientSecret = env.string("SPOTIFY_CLIENT_SECRET"),
+                )
             )
         }
     }

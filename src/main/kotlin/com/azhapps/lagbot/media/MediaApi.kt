@@ -40,3 +40,8 @@ interface ToolUpdater {
     /** Returns true only if the tool actually changed version, i.e. a retry is worthwhile. */
     suspend fun updateNow(reason: String): Boolean
 }
+
+interface SpotifyClient {
+    /** Takes a spotify link and returns all the songs from it - 1 for a single song link, many for a playlist **/
+    suspend fun parseSpotifyLink(url: String): List<String>
+}

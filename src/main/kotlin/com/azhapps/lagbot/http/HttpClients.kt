@@ -26,7 +26,7 @@ val appJson = Json {
 }
 
 /** The only place that knows which Ktor engine is used. */
-fun createJsonClient(baseUrl: String, apiKey: String?): HttpClient = HttpClient(CIO) {
+fun createJsonClient(baseUrl: String, apiKey: String? = null): HttpClient = HttpClient(CIO) {
     expectSuccess = true
     install(ContentNegotiation) { json(appJson) }
     install(HttpTimeout) {
