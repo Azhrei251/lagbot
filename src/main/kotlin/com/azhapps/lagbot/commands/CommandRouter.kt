@@ -12,7 +12,6 @@ import com.azhapps.lagbot.player.PlayPosition
 import com.azhapps.lagbot.player.PlayerManager
 import com.azhapps.lagbot.player.StartResult
 import com.azhapps.lagbot.util.Format
-import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel
 import kotlin.math.min
 
 /** Maps slash commands onto the player. Contains no Discord-library types. */
