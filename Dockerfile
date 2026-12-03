@@ -3,7 +3,9 @@
 # ---- build -----------------------------------------------------------------
 # JDK 25 is required (JDAVE uses the Foreign Function & Memory API). If this tag does not exist,
 # pick any gradle image that ships JDK 25 (Gradle 9.1+).
-FROM gradle:jdk25 AS build
+# --platform=$BUILDPLATFORM: the build output (jars) is platform independent, so Gradle always runs natively
+# on the build machine instead of under QEMU emulation when building the arm64 image.
+FROM --platform=$BUILDPLATFORM gradle:jdk25 AS build
 WORKDIR /src
 COPY settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle ./gradle
