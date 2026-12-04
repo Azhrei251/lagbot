@@ -9,7 +9,7 @@ jda-ktx = "0.15.0"               # VERIFY: check the newest club.minnced:jda-ktx
 jdave = "0.1.8"                  # VERIFY: version shown in the JDAVE README
 ktor = "3.6.2"                   # VERIFY
 logback = "1.5.18"
-kotlin-logging = "7.0.7"
+kotlin-logging = "8.0.7"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
