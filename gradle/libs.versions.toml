@@ -4,7 +4,7 @@
 kotlin = "2.4.0"                 # jda-ktx's README lists Kotlin 2.4.0 as its baseline
 coroutines = "1.11.0"            # jda-ktx's README baseline
 serialization = "1.9.0"          # VERIFY
-jda = "6.5.0"                    # jda-ktx's README baseline (DAVE support landed in 6.3.0)
+jda = "6.7.0"                    # jda-ktx's README baseline (DAVE support landed in 6.3.0)
 jda-ktx = "0.13.0"               # VERIFY: check the newest club.minnced:jda-ktx that targets JDA 6
 jdave = "0.1.8"                  # VERIFY: version shown in the JDAVE README
 ktor = "3.6.2"                   # VERIFY
