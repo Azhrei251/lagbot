@@ -1,7 +1,7 @@
 # NOTE: versions marked VERIFY were taken from project READMEs / my own knowledge and could not be
 # resolved from this sandbox. If a dependency fails to resolve, check Maven Central for the newest release.
 [versions]
-kotlin = "2.4.0"                 # jda-ktx's README lists Kotlin 2.4.0 as its baseline
+kotlin = "2.4.21"                 # jda-ktx's README lists Kotlin 2.4.0 as its baseline
 coroutines = "1.11.0"            # jda-ktx's README baseline
 serialization = "1.9.0"          # VERIFY
 jda = "6.7.0"                    # jda-ktx's README baseline (DAVE support landed in 6.3.0)
