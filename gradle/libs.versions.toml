@@ -8,7 +8,7 @@ jda = "6.7.0"                    # jda-ktx's README baseline (DAVE support lande
 jda-ktx = "0.15.0"               # VERIFY: check the newest club.minnced:jda-ktx that targets JDA 6
 jdave = "0.1.8"                  # VERIFY: version shown in the JDAVE README
 ktor = "3.6.2"                   # VERIFY
-logback = "1.5.18"
+logback = "1.6.8"
 kotlin-logging = "7.0.7"
 
 [libraries]
