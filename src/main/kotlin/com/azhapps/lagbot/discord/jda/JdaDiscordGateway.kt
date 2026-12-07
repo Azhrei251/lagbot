@@ -18,6 +18,7 @@ import net.dv8tion.jda.api.audio.AudioModuleConfig
 import net.dv8tion.jda.api.audio.AudioSendHandler
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.commands.OptionType
@@ -26,9 +27,22 @@ import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.utils.MemberCachePolicy
 import net.dv8tion.jda.api.utils.cache.CacheFlag
 import java.nio.ByteBuffer
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.TimeSource
 
 private val log = KotlinLogging.logger {}
+
+/** Discord error codes for an interaction that expired (3 s to acknowledge) or was already acknowledged. */
+private const val ERROR_UNKNOWN_INTERACTION = 10062
+private const val ERROR_INTERACTION_ALREADY_ACKNOWLEDGED = 40060
+
+/** An event older than this on arrival leaves little of Discord's 3 second acknowledgement window. */
+private const val SLOW_DELIVERY_MS = 1_500L
+
+/** Acknowledging a command should take a fraction of a second; warn when it doesn't. */
+private const val SLOW_ACK_MS = 1_000L
 
 /** JDA + jda-ktx implementation of the bot's Discord abstractions (gateway, slash commands, voice). */
 class JdaDiscordGateway(
@@ -51,14 +65,37 @@ class JdaDiscordGateway(
             setAudioModuleConfig(AudioModuleConfig().withDaveSessionFactory(JDaveSessionFactory()))
         }
         withContext(Dispatchers.IO) { jda.awaitReady() }
-        log.info { "Connected to Discord as ${jda.selfUser.name}" }
+        val restPing = runCatching { jda.restPing.await() }.getOrNull()
+        log.info {
+            "Connected to Discord as ${jda.selfUser.name} (gateway ping ${jda.gatewayPing} ms, REST ping ${restPing ?: "?"} ms)"
+        }
 
         registerCommands(commands)
 
         jda.listener<SlashCommandInteractionEvent> { event ->
+            // How long Discord's 3 second acknowledgement window had already been running when we got the event.
+            val ageMs = event.timeCreated.until(OffsetDateTime.now(), ChronoUnit.MILLIS)
+            if (ageMs > SLOW_DELIVERY_MS) {
+                log.warn { "/${event.name} reached the bot $ageMs ms after Discord created it (gateway ping ${jda.gatewayPing} ms)" }
+            } else {
+                log.debug { "/${event.name} reached the bot $ageMs ms after Discord created it" }
+            }
+
             val invocation = JdaInvocation(event)
             try {
                 handler.handle(invocation)
+            } catch (e: ErrorResponseException) {
+                if (e.errorCode == ERROR_UNKNOWN_INTERACTION || e.errorCode == ERROR_INTERACTION_ALREADY_ACKNOWLEDGED) {
+                    // Nothing can be sent for this interaction any more, so don't try to reply.
+                    log.warn {
+                        "/${event.name} was not acknowledged in time (Discord error ${e.errorCode}). It reached the bot $ageMs ms " +
+                            "after Discord created it. If that is small, another process using the same bot token probably " +
+                            "answered first; if it is close to 3000, this bot is receiving events too slowly."
+                    }
+                } else {
+                    log.error(e) { "Command /${event.name} failed" }
+                    runCatching { invocation.reply("❌ Something went wrong: ${e.message ?: e.javaClass.simpleName}") }
+                }
             } catch (e: Exception) {
                 log.error(e) { "Command /${event.name} failed" }
                 runCatching { invocation.reply("❌ Something went wrong: ${e.message ?: e.javaClass.simpleName}") }
@@ -176,13 +213,22 @@ private class JdaInvocation(private val event: SlashCommandInteractionEvent) : C
     override suspend fun defer() {
         if (acknowledged) return
         acknowledged = true
+        val started = TimeSource.Monotonic.markNow()
         event.deferReply().await()
+        warnIfSlow(started)
+    }
+
+    private fun warnIfSlow(started: kotlin.time.TimeMark) {
+        val tookMs = started.elapsedNow().inWholeMilliseconds
+        if (tookMs > SLOW_ACK_MS) log.warn { "Acknowledging /${event.name} took $tookMs ms" }
     }
 
     override suspend fun reply(text: String) {
         if (!acknowledged) {
             acknowledged = true
+            val started = TimeSource.Monotonic.markNow()
             event.reply(text).await()
+            warnIfSlow(started)
         } else {
             event.hook.editOriginal(text).await()
         }
