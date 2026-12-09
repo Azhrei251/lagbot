@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.azhapps.lagbot"
-version = "2.0.0-alpha"
+version = "2.0.1"
 
 repositories {
     mavenCentral()

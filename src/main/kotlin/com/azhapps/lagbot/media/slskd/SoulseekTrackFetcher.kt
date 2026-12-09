@@ -11,6 +11,7 @@ import com.azhapps.lagbot.media.FetchProgress
 import com.azhapps.lagbot.media.LocalLibrary
 import com.azhapps.lagbot.media.TrackFetcher
 import com.azhapps.lagbot.model.Track
+import com.azhapps.lagbot.util.Format
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,6 +34,7 @@ class SoulseekTrackFetcher(
 
         for (query in queries) {
             log.info { "Soulseek: searching '$query' for '${track.title}'" }
+            progress.status = "🔎 Searching Soulseek for “${Format.safe(query)}”…"
             val found = client.search(query, config.searchTimeout) { partial ->
                 ranker.rank(partial, terms, track.durationSeconds)
                     .any { it.score >= GOOD_ENOUGH && it.file.hasFreeUploadSlot }
@@ -40,6 +42,12 @@ class SoulseekTrackFetcher(
             val stats = RankStats()
             val ranked = ranker.rank(found, terms, track.durationSeconds, stats)
             log.info { "Soulseek: ${found.size} files found, ${ranked.size} acceptable (rejected: $stats)" }
+            val peers = found.map { it.username }.distinct().size
+            progress.status = if (ranked.isEmpty()) {
+                "📋 Soulseek: ${found.size} files from $peers peers, none looked right"
+            } else {
+                "📋 Soulseek: found ${ranked.size} matching file(s) — trying the best one"
+            }
             if (ranked.isEmpty() && found.isNotEmpty()) {
                 log.info {
                     "Soulseek: e.g. " + found.take(3).joinToString("; ") {
@@ -57,6 +65,7 @@ class SoulseekTrackFetcher(
 
     private suspend fun download(track: Track, file: SoulseekFile, progress: FetchProgress): Path? {
         log.info { "Soulseek: requesting '${file.baseName}' from ${file.username}" }
+        progress.status = "⬇️ Requesting “${Format.safe(file.baseName.take(60))}” from ${Format.safe(file.username)}…"
         val handle = try {
             client.enqueue(file)
         } catch (e: CancellationException) {
@@ -67,9 +76,10 @@ class SoulseekTrackFetcher(
         }
 
         val outcome = try {
-            client.awaitDownload(handle, file, config.attemptTimeout) { state ->
-                progress.transferring = state.contains("InProgress", ignoreCase = true) ||
-                    state.contains("Initializing", ignoreCase = true)
+            client.awaitDownload(handle, file, config.attemptTimeout) { update ->
+                progress.transferring = update.state.contains("InProgress", ignoreCase = true) ||
+                    update.state.contains("Initializing", ignoreCase = true)
+                progress.status = describe(file, update)
             }
         } finally {
             progress.transferring = false
@@ -87,6 +97,7 @@ class SoulseekTrackFetcher(
             }
         }
 
+        progress.status = "📦 Adding it to the library…"
         val downloaded = locate(file, handle)
         if (downloaded == null) {
             log.warn { "Soulseek: download finished but '${file.baseName}' was not found under ${config.downloadsDir}" }
@@ -102,6 +113,18 @@ class SoulseekTrackFetcher(
             removeEmptyDirectories(config.downloadsDir.resolve(handle.destination))
         }
         return imported
+    }
+
+    private fun describe(file: SoulseekFile, update: DownloadProgress): String {
+        val name = Format.safe(file.baseName.take(60))
+        val peer = Format.safe(file.username)
+        return when {
+            update.state.contains("InProgress", ignoreCase = true) ->
+                "⬇️ Downloading “$name” from $peer" + (update.percentComplete?.let { " — ${it.toInt()}%" } ?: "")
+            update.state.contains("Queued", ignoreCase = true) ->
+                "⏳ Waiting in $peer's queue" + (update.placeInQueue?.takeIf { it > 0 }?.let { " (position $it)" } ?: "")
+            else -> "⬇️ Requesting “$name” from $peer…"
+        }
     }
 
     /**

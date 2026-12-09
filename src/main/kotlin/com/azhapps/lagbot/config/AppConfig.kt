@@ -69,6 +69,10 @@ data class PlayerConfig(
     val maxQueueSize: Int,
     val prefetchDepth: Int,
     val prebufferTimeout: Duration,
+    /** Repost the player panel once this many messages sit below it while the bot is active. 0 disables. */
+    val panelBumpAfterMessages: Int = 10,
+    /** Never repost the panel more often than this. */
+    val panelBumpInterval: Duration = 10.minutes,
 )
 
 data class SpotifyConfig(
@@ -158,6 +162,8 @@ data class AppConfig(
                     maxQueueSize = env.int("MAX_QUEUE_SIZE", 200),
                     prefetchDepth = env.int("PREFETCH_DEPTH", 3),
                     prebufferTimeout = env.seconds("PREBUFFER_TIMEOUT_SECONDS", 30),
+                    panelBumpAfterMessages = env.int("PANEL_BUMP_AFTER_MESSAGES", 10),
+                    panelBumpInterval = env.int("PANEL_BUMP_MIN_INTERVAL_MINUTES", 10).minutes,
                 ),
                 spotify = SpotifyConfig(
                     clientId = env.string("SPOTIFY_CLIENT_ID"),

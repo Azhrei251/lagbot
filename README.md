@@ -1,7 +1,7 @@
 # lagbot
 
-A self-hosted Discord music bot written in Kotlin. It is driven entirely by slash commands (it never reads chat
-messages) and plays audio from your own library first, Soulseek second, and YouTube as a fallback.
+A self-hosted Discord music bot written in Kotlin. It is driven entirely by slash commands and plays audio from 
+your own library first, Soulseek second, and YouTube as a fallback.
 
 - **Slash commands only:** no prefix, no message-content intent, no chat scraping.
 - **Library first:** with [slskd](https://github.com/slskd/slskd) connected, tracks are found on Soulseek, saved to a
@@ -12,7 +12,7 @@ messages) and plays audio from your own library first, Soulseek second, and YouT
 - **Encrypted voice:** supports Discord's mandatory DAVE end-to-end encryption (JDA 6 + JDAVE).
 - **Runs anywhere:** a multi-arch Docker image (`amd64`, `arm64`), or directly on Windows, Linux and macOS.
 
-Current version: `2.0.0-alpha`
+Current version: `2.0.1`
 
 ## Contents
 
@@ -43,8 +43,8 @@ Don't want Soulseek? See [Bot only](#bot-only-no-soulseek).
 
 1. Create an application at <https://discord.com/developers/applications>, add a bot, and copy its token into
    `DISCORD_TOKEN`.
-2. Invite it with the scopes `bot` and `applications.commands`, and the permissions **View Channels**,
-   **Send Messages**, **Connect** and **Speak**.
+2. Invite it with the scopes `bot` and `applications.commands`, and the permissions  **View Channels**, **Send Messages**, **Embed Links**,
+   **Read Message History**, **Connect** and **Speak**.
 3. No privileged gateway intents are required.
 
 Slash commands are registered globally on start-up, which can take up to an hour to appear. While developing, set
@@ -63,9 +63,15 @@ Slash commands are registered globally on start-up, which can take up to an hour
 | `/loop [enabled]` | Repeat the whole queue. Toggles if you don't choose on or off. |
 | `/help` | Explain the commands in Discord. |
 
-The bot posts short status messages in the channel where a command was last used: what it is looking up, which
-source the audio came from, why it fell back to YouTube, and when the queue ends. It leaves the voice channel after
-`IDLE_DISCONNECT_SECONDS` of inactivity.
+> lagbot keeps a single **player panel** per server: one embed in the channel where a command was last used, which
+> it edits as things happen instead of posting new messages. It shows the current track (with thumbnail, requester,
+> source and a progress bar), what is happening while a track is being prepared (searching Soulseek, download
+> progress, queue position at the peer, falling back to YouTube), the next tracks in the queue, the loop setting, and
+> the last few events ("Alice queued …", "Bob skipped …"). Command replies are private to whoever ran the command, so
+> the channel stays clean. If the channel changes, the panel moves; if someone deletes it, it is posted again. While
+> something is playing, if chat has buried the panel under `PANEL_BUMP_AFTER_MESSAGES` messages it is deleted and
+> reposted at the bottom, at most once every `PANEL_BUMP_MIN_INTERVAL_MINUTES`. The bot leaves the voice channel after
+> `IDLE_DISCONNECT_SECONDS` of inactivity.
 
 ### Spotify links
 
@@ -178,7 +184,8 @@ Leave `SLSKD_URL` unset to play everything from YouTube.
 | `MAX_QUEUE_SIZE` | `200` | Per-server queue limit. |
 | `PREFETCH_DEPTH` | `3` | How many upcoming tracks are looked up on Soulseek ahead of time. |
 | `PREBUFFER_TIMEOUT_SECONDS` | `30` | How long to wait for the first audio before treating a stream as failed. |
-
+| `PANEL_BUMP_AFTER_MESSAGES` | `10` | Repost the player panel once this many messages sit below it while the bot is active. `0` disables bumping. |
+| `PANEL_BUMP_MIN_INTERVAL_MINUTES` | `10` | Never repost the panel more often than this. |
 ## Running
 
 ### Docker Compose (bot + slskd)
@@ -219,7 +226,7 @@ message saying so.
 ### Published images
 
 CI publishes to Docker Hub as `azhrei251/lagbot` for `linux/amd64` and `linux/arm64` on every successful push to
-`master`, tagged `latest`, the project version (for example `2.0.0-alpha`) and `sha-<commit>`. Pin the version tag
+`master`, tagged `latest`, the project version (for example `2.0.1`) and `sha-<commit>`. Pin the version tag
 if you want to control when you upgrade.
 
 ## Operations
@@ -254,6 +261,8 @@ track with no restart.
 | First play of a track uses YouTube, later plays use the library | Expected: Soulseek was too slow for the first play and finished in the background. Raise `SLSKD_PLAY_WAIT_SECONDS` to wait longer. |
 | Soulseek never finds anything | Set `LOG_LEVEL=DEBUG` and read the `slskd search` lines. `0 files` points at slskd (login, API key, connection); *found but none acceptable* lists the reasons (extension, bitrate, duration, name mismatch), which you can loosen with the `SLSKD_*` settings. |
 | Permission errors on the volumes | The containers run as UID 1000. Make sure the volumes are owned by it (the compose `init` service does this). |
+| The player panel doesn't appear | The bot needs **Send Messages** and **Embed Links** in that channel. The logs show `Could not send embed to channel …` when it can't. |
+| The panel never moves to the bottom | The bot needs **Read Message History** in the channel. The logs show `Can't check whether the panel … is buried` once if it is missing. |
 
 ### YouTube
 

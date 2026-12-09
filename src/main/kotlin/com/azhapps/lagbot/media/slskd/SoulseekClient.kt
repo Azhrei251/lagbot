@@ -26,6 +26,13 @@ data class DownloadHandle(
     val destination: String,
 )
 
+/** A snapshot of an in-flight download, as reported by the Soulseek client. */
+data class DownloadProgress(
+    val state: String,
+    val percentComplete: Double?,
+    val placeInQueue: Int?,
+)
+
 sealed interface DownloadOutcome {
     data object Succeeded : DownloadOutcome
 
@@ -49,11 +56,11 @@ interface SoulseekClient {
     /** Queues a download. Throws if the client refuses it. */
     suspend fun enqueue(file: SoulseekFile): DownloadHandle
 
-    /** Waits for the download to finish. [onState] receives slskd's transfer state on every poll. */
+    /** Waits for the download to finish. [onProgress] is called on every poll with the transfer's current state. */
     suspend fun awaitDownload(
         handle: DownloadHandle,
         file: SoulseekFile,
         timeout: Duration,
-        onState: (String) -> Unit = {},
+        onProgress: (DownloadProgress) -> Unit = {},
     ): DownloadOutcome
 }

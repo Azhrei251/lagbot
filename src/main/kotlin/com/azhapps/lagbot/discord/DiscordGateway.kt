@@ -47,8 +47,35 @@ fun interface CommandHandler {
     suspend fun handle(invocation: CommandInvocation)
 }
 
+data class EmbedField(val name: String, val value: String, val inline: Boolean = false)
+
+/** A library-neutral description of a rich message (an "embed"). */
+data class EmbedSpec(
+    val title: String,
+    val description: String? = null,
+    /** RGB colour, for example 0x57F287. */
+    val color: Int? = null,
+    val fields: List<EmbedField> = emptyList(),
+    val thumbnailUrl: String? = null,
+    val footer: String? = null,
+)
+
 interface MessageSender {
     suspend fun send(channelId: Long, text: String)
+
+    /** Posts an embed and returns the new message's id, or null if it could not be sent. */
+    suspend fun sendEmbed(channelId: Long, embed: EmbedSpec): Long?
+
+    /** Replaces the embed of an earlier message. Returns false if the message is gone or could not be edited. */
+    suspend fun editEmbed(channelId: Long, messageId: Long, embed: EmbedSpec): Boolean
+
+    suspend fun deleteMessage(channelId: Long, messageId: Long)
+
+    /**
+     * Counts (up to [limit]) the messages posted after [messageId] in the channel, without reading their content.
+     * Returns null if the history can't be read, for example without the Read Message History permission.
+     */
+    suspend fun countMessagesAfter(channelId: Long, messageId: Long, limit: Int): Int?
 }
 
 interface VoiceConnector {
