@@ -27,6 +27,9 @@ class FetchProgress {
     /** True while a peer is actively sending the file (as opposed to searching or sitting in a remote queue). */
     @Volatile
     var transferring: Boolean = false
+
+    @Volatile
+    var status: String? = null
 }
 
 /** Gets a track onto local disk from somewhere other than YouTube (currently: Soulseek via slskd). */

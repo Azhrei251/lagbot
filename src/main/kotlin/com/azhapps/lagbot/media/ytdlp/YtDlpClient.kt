@@ -101,6 +101,7 @@ class YtDlpClient(
             durationSeconds = (info["duration"] as? JsonPrimitive)?.doubleOrNull?.toLong(),
             url = info.str("webpage_url") ?: "https://www.youtube.com/watch?v=$id",
             requestedBy = requestedBy,
+            thumbnailUrl = info.str("thumbnail"),
         )
     }
 

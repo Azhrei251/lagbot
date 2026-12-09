@@ -1,16 +1,5 @@
 package com.azhapps.lagbot.player
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import com.azhapps.lagbot.audio.AudioPipeline
 import com.azhapps.lagbot.audio.OpusFrameSource
 import com.azhapps.lagbot.audio.awaitPrebuffer
@@ -22,6 +11,18 @@ import com.azhapps.lagbot.media.ToolUpdater
 import com.azhapps.lagbot.media.TrackResolver
 import com.azhapps.lagbot.model.Track
 import com.azhapps.lagbot.util.Format
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 
 private val log = KotlinLogging.logger {}
 
@@ -44,13 +45,17 @@ data class PlayerSnapshot(
 
 /**
  * Queue and playback state for one guild. All state changes go through [mutex]; the playback loop runs in
- * its own coroutine and posts high-level status messages to the channel where a command was last used.
+ * its own coroutine. Instead of posting messages, the player keeps a single live "player panel" embed up to date
+ * (see [PanelPublisher]) in the channel where a command was last used.
+ *
+ * The optional `by` arguments are the display name of whoever ran the command; when given, they show up in the
+ * panel's activity feed ("Alice skipped …").
  */
 class GuildPlayer(
     private val guildId: Long,
     private val scope: CoroutineScope,
     private val voice: VoiceConnector,
-    private val messages: MessageSender,
+    messages: MessageSender,
     private val resolver: TrackResolver,
     private val audio: AudioPipeline,
     private val updater: ToolUpdater?,
@@ -64,77 +69,129 @@ class GuildPlayer(
     private var playbackJob: Job? = null
     private var idleJob: Job? = null
 
+    // What the panel shows. Guarded by [mutex], except [currentSource] which is only a volatile reference.
+    private var phase = PanelPhase.IDLE
+    private var status: String? = null
+    private var sourceLabel: String? = null
+    private var note: String? = null
+    private val activity = ArrayDeque<String>()
+
+    @Volatile
+    private var currentSource: OpusFrameSource? = null
+
     @Volatile
     private var skipRequested = false
 
     @Volatile
     private var requeueCurrent = true
 
-    /** Where status messages go: the channel of the most recent command. */
+    /** Where the player panel lives: the channel of the most recent command. */
     @Volatile
     var announceChannelId: Long? = null
 
-    /** Adds a track. Returns how many tracks are ahead of it, or null if the queue is full. */
-    suspend fun enqueue(track: Track, playPosition: PlayPosition): Int? = mutex.withLock {
-        if (queue.size >= config.maxQueueSize) return@withLock null
-        val numAhead = when (playPosition) {
-            PlayPosition.NEXT -> {
-                queue.addFirst(track)
-                if (current == null) 0 else 1
-            }
+    private val panel = PanelPublisher(
+        scope = scope,
+        messages = messages,
+        channelId = { announceChannelId },
+        state = { panelState() },
+        bump = BumpPolicy(config.panelBumpAfterMessages, config.panelBumpInterval),
+    )
 
-            PlayPosition.LAST -> {
-                queue.addLast(track)
-                queue.size - 1 + (if (current != null) 1 else 0)
+    /** Adds a track. Returns how many tracks are ahead of it, or null if the queue is full. */
+    suspend fun enqueue(track: Track, playPosition: PlayPosition): Int? {
+        val ahead = mutex.withLock {
+            val numAhead = when (playPosition) {
+                PlayPosition.NEXT -> {
+                    queue.addFirst(track)
+                    if (current == null) 0 else 1
+                }
+
+                PlayPosition.LAST -> {
+                    queue.addLast(track)
+                    queue.size - 1 + (if (current != null) 1 else 0)
+                }
             }
+            if (queue.size <= config.prefetchDepth) resolver.prefetch(track)
+            addActivity("➕ ${Format.safe(track.requestedBy)} queued ${bold(track)} ${playPosition.name.lowercase()}")
+            numAhead
         }
-        if (queue.size <= config.prefetchDepth) resolver.prefetch(track)
-        numAhead
+        panel.request()
+        return ahead
     }
 
-    suspend fun start(voiceChannelId: Long): StartResult = mutex.withLock {
-        idleJob?.cancel()
-        val connected = voice.connectedChannelId(guildId)
-        if (playing) {
-            return@withLock if (connected == null || connected == voiceChannelId) {
-                StartResult.AlreadyPlaying
-            } else {
-                StartResult.BusyElsewhere(connected)
+    suspend fun start(voiceChannelId: Long): StartResult {
+        val result: StartResult = mutex.withLock {
+            idleJob?.cancel()
+            val connected = voice.connectedChannelId(guildId)
+            if (playing) {
+                return@withLock if (connected == null || connected == voiceChannelId) {
+                    StartResult.AlreadyPlaying
+                } else {
+                    StartResult.BusyElsewhere(connected)
+                }
             }
+            if (queue.isEmpty()) return@withLock StartResult.QueueEmpty
+            if (connected != voiceChannelId) voice.connect(guildId, voiceChannelId)
+            playing = true
+            note = null
+            playbackJob = scope.launch { runLoop() }
+            StartResult.Started
         }
-        if (queue.isEmpty()) return@withLock StartResult.QueueEmpty
-        if (connected != voiceChannelId) voice.connect(guildId, voiceChannelId)
-        playing = true
-        playbackJob = scope.launch { runLoop() }
-        StartResult.Started
+        panel.request()
+        return result
     }
 
     /** Stops playback and leaves voice. The interrupted track goes back to the front of the queue. */
-    suspend fun stop(): Boolean {
+    suspend fun stop(by: String? = null): Boolean {
         idleJob?.cancel()
         val job = mutex.withLock { if (playing) playbackJob else null }
         job?.cancelAndJoin()
         voice.disconnect(guildId)
+        if (job != null) {
+            mutex.withLock {
+                note = "⏹️ Stopped — `/start` resumes the queue."
+                addActivity("⏹️ ${by?.let { "${Format.safe(it)} stopped" } ?: "Stopped"} playback")
+            }
+        }
+        panel.request()
         return job != null
     }
 
-    suspend fun skip(): Track? = mutex.withLock {
-        if (!playing) return@withLock null
-        skipRequested = true
-        current
+    suspend fun skip(by: String? = null): Track? {
+        val skipped = mutex.withLock {
+            if (!playing) return@withLock null
+            skipRequested = true
+            current?.also {
+                addActivity("⏭️ ${by?.let { name -> "${Format.safe(name)} skipped" } ?: "Skipped"} ${bold(it)}")
+            }
+        }
+        if (skipped != null) panel.request()
+        return skipped
     }
 
     /** Clears upcoming tracks. The current track finishes but is not re-queued by loop mode. */
-    suspend fun clear(): Int = mutex.withLock {
-        val removed = queue.size
-        queue.clear()
-        requeueCurrent = false
-        removed
+    suspend fun clear(by: String? = null): Int {
+        val removed = mutex.withLock {
+            val count = queue.size
+            queue.clear()
+            requeueCurrent = false
+            if (count > 0) {
+                addActivity("🧹 ${by?.let { "${Format.safe(it)} cleared" } ?: "Cleared"} $count upcoming track(s)")
+            }
+            count
+        }
+        panel.request()
+        return removed
     }
 
-    suspend fun setLoop(enabled: Boolean?): Boolean = mutex.withLock {
-        loop = enabled ?: !loop
-        loop
+    suspend fun setLoop(enabled: Boolean?, by: String? = null): Boolean {
+        val value = mutex.withLock {
+            loop = enabled ?: !loop
+            addActivity("🔁 Loop turned ${if (loop) "on" else "off"}" + (by?.let { " by ${Format.safe(it)}" } ?: ""))
+            loop
+        }
+        panel.request()
+        return value
     }
 
     suspend fun snapshot(): PlayerSnapshot = mutex.withLock {
@@ -146,7 +203,11 @@ class GuildPlayer(
         scope.launch {
             val job = mutex.withLock { if (playing) playbackJob else null } ?: return@launch
             job.cancelAndJoin()
-            announce("🔌 I was disconnected from voice, so playback stopped. The queue is kept — use `/start` to resume.")
+            mutex.withLock {
+                note = "🔌 Disconnected from voice — `/start` resumes the queue."
+                addActivity("🔌 I was disconnected from the voice channel")
+            }
+            panel.request()
         }
     }
 
@@ -154,7 +215,10 @@ class GuildPlayer(
         idleJob?.cancel()
         val job = mutex.withLock { playbackJob }
         job?.cancelAndJoin()
+        panel.close()
     }
+
+    // ---- playback loop -------------------------------------------------------------------------------
 
     private suspend fun runLoop() {
         try {
@@ -168,9 +232,14 @@ class GuildPlayer(
                         current = next
                         requeueCurrent = true
                         skipRequested = false
+                        phase = PanelPhase.PREPARING
+                        status = "🔎 Looking up the audio…"
+                        sourceLabel = null
+                        note = null
                     }
                     next
                 } ?: break
+                panel.request()
 
                 mutex.withLock { queue.take(config.prefetchDepth) }.forEach(resolver::prefetch)
 
@@ -180,7 +249,7 @@ class GuildPlayer(
                     throw e
                 } catch (e: Exception) {
                     log.warn(e) { "Playback of '${track.title}' failed" }
-                    announce("⚠️ Couldn't play ${Format.track(track)}: ${e.message ?: e.javaClass.simpleName}")
+                    logActivity("⚠️ Couldn't play ${bold(track)}: ${Format.safe(e.message ?: e.javaClass.simpleName)}")
                 }
 
                 mutex.withLock {
@@ -203,7 +272,11 @@ class GuildPlayer(
             current?.let { queue.addFirst(it) }
             current = null
             playing = false
+            phase = PanelPhase.IDLE
+            status = null
+            sourceLabel = null
         }
+        panel.request()
     }
 
     private suspend fun playTrack(track: Track) {
@@ -213,9 +286,12 @@ class GuildPlayer(
             val resolved = if (forceStream) {
                 ResolvedAudio.Stream("the local file couldn't be played")
             } else {
-                resolver.resolve(track) { announce(it) }
+                resolver.resolve(track) { setStatus(it) }
             }
 
+            setStatus("🎧 Opening the audio…")
+            log.info { "Opening audio for '${track.title}' (${describe(resolved)})" }
+            val openedAt = TimeSource.Monotonic.markNow()
             val source = open(resolved, track)
             val ready = try {
                 source.awaitPrebuffer(timeoutMs = config.prebufferTimeout.inWholeMilliseconds)
@@ -225,49 +301,74 @@ class GuildPlayer(
             }
 
             if (!ready) {
+                delay(300) // let the stderr readers catch up with the failed process
+                val reason = source.lastError?.replace('`', '\'')?.take(200)?.let { " (`$it`)" } ?: ""
                 source.close()
                 when {
                     resolved is ResolvedAudio.Local -> {
+                        log.warn { "No audio produced from local file ${resolved.path}; falling back to YouTube" }
                         forceStream = true
-                        announce("⚠️ The local file for ${Format.track(track)} wouldn't play — using YouTube instead.")
+                        logActivity("⚠️ The local file wouldn't play — using YouTube instead")
                         continue
                     }
-
                     !updateTried && updater != null -> {
                         updateTried = true
-                        announce("🔄 YouTube playback failed — checking for a yt-dlp update…")
+                        setStatus("🔄 YouTube playback failed$reason — checking for a yt-dlp update…")
                         if (updater.updateNow("playback failed")) {
-                            announce("✅ yt-dlp updated — retrying ${Format.track(track)}.")
+                            logActivity("✅ yt-dlp updated — retrying ${bold(track)}")
                             continue
                         }
-                        announce("❌ Couldn't stream ${Format.track(track)} and yt-dlp is already current — skipping it.")
+                        logActivity("❌ Couldn't stream ${bold(track)}$reason and yt-dlp is already current — skipped")
                         return
                     }
-
                     else -> {
-                        announce("❌ Couldn't stream ${Format.track(track)} — skipping it.")
+                        logActivity("❌ Couldn't stream ${bold(track)}$reason — skipped")
                         return
                     }
                 }
             }
 
-            announce(nowPlayingText(track, resolved))
-            voice.setSource(guildId, source)
+            log.info { "Audio ready for '${track.title}': ${source.buffered} frames buffered after ${openedAt.elapsedNow().inWholeMilliseconds} ms" }
             try {
+                mutex.withLock {
+                    phase = PanelPhase.PLAYING
+                    status = null
+                    sourceLabel = sourceText(resolved)
+                }
+                currentSource = source
+                panel.request()
+                voice.setSource(guildId, source)
                 monitor(source)
             } finally {
                 voice.setSource(guildId, null)
+                currentSource = null
                 source.close()
             }
             return
         }
     }
 
+    private fun describe(resolved: ResolvedAudio): String = when (resolved) {
+        is ResolvedAudio.Local -> "local file ${resolved.path.fileName}"
+        is ResolvedAudio.Stream -> "yt-dlp stream"
+    }
+
     private suspend fun monitor(source: OpusFrameSource) {
         val startedAt = System.nanoTime()
+        var lastPanelRefresh = startedAt
+        var loggedFirstFrame = false
         while (!source.isFinished && !skipRequested) {
-            if (source.framesDelivered == 0L && System.nanoTime() - startedAt > NO_AUDIO_TIMEOUT_NANOS) {
+            val now = System.nanoTime()
+            if (!loggedFirstFrame && source.framesDelivered > 0) {
+                loggedFirstFrame = true
+                log.info { "Discord started pulling audio ${(now - startedAt) / 1_000_000} ms after it was handed over" }
+            }
+            if (source.framesDelivered == 0L && now - startedAt > NO_AUDIO_TIMEOUT_NANOS) {
                 error("audio never started flowing to the voice channel (check my Connect/Speak permissions)")
+            }
+            if (now - lastPanelRefresh > PANEL_REFRESH_NANOS) {
+                lastPanelRefresh = now
+                panel.request() // keeps the progress bar moving
             }
             delay(200)
         }
@@ -279,39 +380,66 @@ class GuildPlayer(
         is ResolvedAudio.Stream -> audio.openStream(track)
     }
 
-    private fun nowPlayingText(track: Track, resolved: ResolvedAudio): String {
-        val origin = when (resolved) {
-            is ResolvedAudio.Local ->
-                if (resolved.fromLibrary) "📚 local library" else "📥 downloaded via Soulseek just now"
-
-            is ResolvedAudio.Stream ->
-                "🌐 YouTube stream" + (resolved.note?.let { " (fallback: $it)" } ?: "")
-        }
-        return "🎶 Now playing ${Format.track(track)} — requested by ${Format.safe(track.requestedBy)}\nSource: $origin"
+    private fun sourceText(resolved: ResolvedAudio): String = when (resolved) {
+        is ResolvedAudio.Local ->
+            if (resolved.fromLibrary) "📚 Local library" else "📥 Soulseek (downloaded just now)"
+        is ResolvedAudio.Stream ->
+            "🌐 YouTube" + (resolved.note?.let { "\nFallback: $it" } ?: "")
     }
 
     private suspend fun onQueueFinished() {
-        announce(
-            "⏹️ The queue is finished. I'll leave the voice channel in ${
-                config.idleDisconnect.inWholeMinutes.coerceAtLeast(
-                    1
-                )
-            } min unless something new is queued."
-        )
+        val minutes = config.idleDisconnect.inWholeMinutes.coerceAtLeast(1)
+        mutex.withLock {
+            phase = PanelPhase.IDLE
+            status = null
+            sourceLabel = null
+            note = "⏹️ The queue is finished — I'll leave the voice channel in $minutes min unless something is queued."
+            addActivity("⏹️ Queue finished")
+        }
+        panel.request()
+
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(config.idleDisconnect)
             mutex.withLock {
-                if (!playing && queue.isEmpty()) voice.disconnect(guildId)
+                if (!playing && queue.isEmpty()) {
+                    voice.disconnect(guildId)
+                    note = "👋 Left the voice channel after being idle. Use `/play` to start again."
+                }
             }
+            panel.request()
         }
     }
 
-    private suspend fun announce(text: String) {
-        announceChannelId?.let { messages.send(it, text) }
+    // ---- panel state ---------------------------------------------------------------------------------
+
+    private suspend fun panelState(): PanelState = mutex.withLock {
+        val elapsedSeconds = if (phase == PanelPhase.PLAYING) currentSource?.let { it.framesDelivered * FRAME_MS / 1000 } else null
+        PanelState(phase, current, sourceLabel, status, elapsedSeconds, queue.toList(), loop, activity.toList(), note)
     }
+
+    private suspend fun setStatus(text: String) {
+        mutex.withLock { status = text }
+        panel.request()
+    }
+
+    private suspend fun logActivity(text: String) {
+        mutex.withLock { addActivity(text) }
+        panel.request()
+    }
+
+    /** Callers must hold [mutex]. Entries get a relative timestamp that Discord keeps current ("2 minutes ago"). */
+    private fun addActivity(text: String) {
+        activity.addLast("<t:${System.currentTimeMillis() / 1000}:R> $text")
+        while (activity.size > MAX_ACTIVITY) activity.removeFirst()
+    }
+
+    private fun bold(track: Track) = "**${Format.safe(track.title.take(60))}**"
 
     private companion object {
         const val NO_AUDIO_TIMEOUT_NANOS = 20_000_000_000L
+        const val PANEL_REFRESH_NANOS = 15_000_000_000L
+        const val MAX_ACTIVITY = 4
+        const val FRAME_MS = 20L
     }
 }

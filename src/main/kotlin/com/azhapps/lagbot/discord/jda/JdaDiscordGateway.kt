@@ -5,6 +5,7 @@ import dev.minn.jda.ktx.coroutines.await
 import dev.minn.jda.ktx.events.listener
 import dev.minn.jda.ktx.jdabuilder.light
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.azhapps.lagbot.audio.OpusFrameSource
@@ -12,11 +13,14 @@ import com.azhapps.lagbot.discord.CommandHandler
 import com.azhapps.lagbot.discord.CommandInvocation
 import com.azhapps.lagbot.discord.CommandSpec
 import com.azhapps.lagbot.discord.DiscordGateway
+import com.azhapps.lagbot.discord.EmbedSpec
 import com.azhapps.lagbot.discord.OptionKind
+import net.dv8tion.jda.api.EmbedBuilder
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.audio.AudioModuleConfig
 import net.dv8tion.jda.api.audio.AudioSendHandler
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel
+import net.dv8tion.jda.api.entities.MessageEmbed
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel
 import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent
@@ -144,6 +148,60 @@ class JdaDiscordGateway(
         }
     }
 
+    override suspend fun sendEmbed(channelId: Long, embed: EmbedSpec): Long? {
+        val channel = jda.getChannelById(MessageChannel::class.java, channelId)
+        if (channel == null) {
+            log.warn { "Cannot send embed: channel $channelId not found" }
+            return null
+        }
+        return try {
+            channel.sendMessageEmbeds(embed.toJda()).await().idLong
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Most often a missing Send Messages / Embed Links permission.
+            log.warn { "Could not send embed to channel $channelId: ${e.message}" }
+            null
+        }
+    }
+
+    override suspend fun editEmbed(channelId: Long, messageId: Long, embed: EmbedSpec): Boolean {
+        val channel = jda.getChannelById(MessageChannel::class.java, channelId) ?: return false
+        return try {
+            channel.editMessageEmbedsById(messageId, embed.toJda()).await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.debug { "Could not edit message $messageId in channel $channelId: ${e.message}" }
+            false
+        }
+    }
+
+    override suspend fun deleteMessage(channelId: Long, messageId: Long) {
+        val channel = jda.getChannelById(MessageChannel::class.java, channelId) ?: return
+        try {
+            channel.deleteMessageById(messageId).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.debug { "Could not delete message $messageId in channel $channelId: ${e.message}" }
+        }
+    }
+
+    override suspend fun countMessagesAfter(channelId: Long, messageId: Long, limit: Int): Int? {
+        val channel = jda.getChannelById(MessageChannel::class.java, channelId) ?: return null
+        return try {
+            channel.getHistoryAfter(messageId, limit.coerceIn(1, 100)).await().size()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Typically InsufficientPermissionException: the bot lacks Read Message History here.
+            log.debug { "Could not read history of channel $channelId: ${e.message}" }
+            null
+        }
+    }
+
     override fun connect(guildId: Long, channelId: Long) {
         val guild = jda.getGuildById(guildId) ?: error("Guild $guildId not found")
         val channel = guild.getChannelById(AudioChannel::class.java, channelId)
@@ -175,6 +233,15 @@ class JdaDiscordGateway(
         if (this::jda.isInitialized) jda.shutdown()
     }
 }
+
+private fun EmbedSpec.toJda(): MessageEmbed = EmbedBuilder().apply {
+    setTitle(title)
+    setDescription(description)
+    color?.let { setColor(it) }
+    fields.forEach { addField(it.name ?: "", it.value ?: "", it.isInline) }
+    thumbnailUrl?.let { setThumbnail(it) }
+    footer?.let { setFooter(it) }
+}.build()
 
 /** Feeds pre-encoded Opus frames to JDA. JDA calls these methods from its audio thread. */
 private class OpusSendHandler : AudioSendHandler {
@@ -214,7 +281,7 @@ private class JdaInvocation(private val event: SlashCommandInteractionEvent) : C
         if (acknowledged) return
         acknowledged = true
         val started = TimeSource.Monotonic.markNow()
-        event.deferReply().await()
+        event.deferReply(true).await() // ephemeral: shared state lives in the player panel, not in channel replies
         warnIfSlow(started)
     }
 
@@ -227,7 +294,7 @@ private class JdaInvocation(private val event: SlashCommandInteractionEvent) : C
         if (!acknowledged) {
             acknowledged = true
             val started = TimeSource.Monotonic.markNow()
-            event.reply(text).await()
+            event.reply(text).setEphemeral(true).await()
             warnIfSlow(started)
         } else {
             event.hook.editOriginal(text).await()

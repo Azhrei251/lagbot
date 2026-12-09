@@ -11,4 +11,5 @@ data class Track(
     val durationSeconds: Long?,
     val url: String,
     val requestedBy: String,
+    val thumbnailUrl: String? = null,
 )

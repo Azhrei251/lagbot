@@ -46,7 +46,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
 
     override suspend fun search(
         query: String,
-        timeout: Duration,
+        searchTimeout: Duration,
         earlyExit: (List<SoulseekFile>) -> Boolean,
     ): List<SoulseekFile> = coroutineScope {
         val id = UUID.randomUUID().toString()
@@ -65,7 +65,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
             }
         }
 
-        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val deadline = TimeSource.Monotonic.markNow() + searchTimeout
         var files = emptyList<SoulseekFile>()
         var lastState: SearchState? = null
         try {
@@ -150,7 +150,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
         handle: DownloadHandle,
         file: SoulseekFile,
         timeout: Duration,
-        onState: (String) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
     ): DownloadOutcome {
         val deadline = TimeSource.Monotonic.markNow() + timeout
         var lastState: String? = null
@@ -162,7 +162,7 @@ class SlskdClient(private val http: HttpClient) : SoulseekClient {
             if (transfer != null) {
                 transferId = transfer.id
                 lastState = transfer.state
-                onState(transfer.state)
+                onProgress(DownloadProgress(transfer.state, transfer.percentComplete, transfer.placeInQueue))
                 when {
                     transfer.state.contains("Succeeded", ignoreCase = true) -> return DownloadOutcome.Succeeded
                     transfer.state.startsWith("Completed", ignoreCase = true) ->
@@ -262,4 +262,5 @@ private data class BatchTransfer(
     val state: String = "",
     val exception: String? = null,
     val placeInQueue: Int? = null,
+    val percentComplete: Double? = null,
 )

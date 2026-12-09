@@ -71,10 +71,10 @@ class TrackResolver(
         }
 
         progress(
-            "🔎 **${track.title.take(80)}** isn't in the local library — checking Soulseek " +
+            "🔎 Not in the local library — checking Soulseek " +
                 "(up to ${settings.playWait.inWholeSeconds}s, longer if a download is already in progress)…",
         )
-        val path = awaitFetch(startFetch(track))
+        val path = awaitFetch(startFetch(track), progress)
         return if (path != null) {
             ResolvedAudio.Local(path, fromLibrary = false)
         } else {
@@ -83,9 +83,16 @@ class TrackResolver(
         }
     }
 
-    private suspend fun awaitFetch(fetch: Fetch): Path? {
+    private suspend fun awaitFetch(fetch: Fetch, report: suspend (String) -> Unit): Path? {
         val started = TimeSource.Monotonic.markNow()
+        var lastStatus: String? = null
         while (true) {
+            fetch.progress.status?.let { status ->
+                if (status != lastStatus) {
+                    lastStatus = status
+                    report(status)
+                }
+            }
             if (fetch.job.isCompleted) return fetch.job.await()
             val elapsed = started.elapsedNow()
             if (elapsed >= settings.playWait + settings.transferGrace) return null
